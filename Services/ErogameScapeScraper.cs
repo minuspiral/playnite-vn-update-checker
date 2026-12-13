@@ -39,9 +39,22 @@ namespace VNUpdateChecker.Services
         static ErogameScapeScraper()
         {
             HttpClient = new HttpClient();
+            // Cloudflare移行後、ブラウザを装ったUser-Agentでのアクセスは
+            // JSチャレンジ(403)の対象になる。プラグイン自身の名前を正直に名乗る。
+            var version = typeof(ErogameScapeScraper).Assembly.GetName().Version;
             HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                $"VNUpdateChecker/{version.Major}.{version.Minor}.{version.Build}");
             HttpClient.Timeout = TimeSpan.FromSeconds(15);
+        }
+
+        /// <summary>批評空間のホスト名かどうか（新ドメインと、リダイレクトのみ残る旧ドメイン）</summary>
+        public static bool IsErogameScapeHost(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            host = host.ToLowerInvariant();
+            return host == "erogamescape.org" ||
+                   host.EndsWith(".erogamescape.org") ||
+                   host == "erogamescape.dyndns.org";
         }
 
         public ErogameScapeScraper(ILogger logger)
@@ -51,7 +64,8 @@ namespace VNUpdateChecker.Services
 
         public static string GetGameUrl(int gameId)
         {
-            return $"https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game={gameId}";
+            // 旧 erogamescape.dyndns.org は 301 リダイレクトのみのため新ドメインを直接指定する
+            return $"https://erogamescape.org/~ap2/ero/toukei_kaiseki/game.php?game={gameId}";
         }
 
         public static int? ExtractGameIdFromUrl(string url)
@@ -78,6 +92,11 @@ namespace VNUpdateChecker.Services
                 _logger.Info($"批評空間ページ取得中: {url}");
 
                 var response = await HttpClient.GetAsync(url, ct);
+                if (response.Headers.Contains("cf-mitigated"))
+                {
+                    throw new HttpRequestException(
+                        $"批評空間へのアクセスがCloudflareにブロックされました (HTTP {(int)response.StatusCode})");
+                }
                 response.EnsureSuccessStatusCode();
 
                 var html = await response.Content.ReadAsStringAsync();

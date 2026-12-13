@@ -18,7 +18,7 @@
             <Run Text="ゲームに批評空間のリンクを登録すると、自動でパッチ情報をチェックできます。"/>
         </TextBlock>
         <TextBlock TextWrapping="Wrap" Foreground="Gray">
-            <Run Text="リンクURL例: https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=35825"/>
+            <Run Text="リンクURL例: https://erogamescape.org/~ap2/ero/toukei_kaiseki/game.php?game=35825"/>
         </TextBlock>
     </StackPanel>
 </UserControl>

@@ -87,7 +87,7 @@ namespace VNUpdateChecker.Views
             try
             {
                 var uri = new Uri(_vm.ErogameScapeUrl);
-                if (!uri.Host.EndsWith("erogamescape.dyndns.org"))
+                if (!Services.ErogameScapeScraper.IsErogameScapeHost(uri.Host))
                     return;
                 Process.Start(new ProcessStartInfo(_vm.ErogameScapeUrl) { UseShellExecute = true });
             }

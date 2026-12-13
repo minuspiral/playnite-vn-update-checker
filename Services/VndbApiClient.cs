@@ -21,7 +21,7 @@ namespace VNUpdateChecker.Services
         private static readonly HttpClient HttpClient;
         private static readonly Regex VndbIdRegex = new Regex(@"vndb\.org/v(\d+)", RegexOptions.Compiled);
         private static readonly Regex EgsUrlRegex = new Regex(
-            @"erogamescape\.dyndns\.org[^""]*game\.php\?game=(\d+)", RegexOptions.Compiled);
+            @"erogamescape\.(?:dyndns\.)?org[^""]*game\.php\?game=(\d+)", RegexOptions.Compiled);
         private static readonly Regex PatchReleaseRegex = new Regex(
             @"""patch""\s*:\s*true", RegexOptions.Compiled);
         private static readonly Regex VersionRegex = new Regex(

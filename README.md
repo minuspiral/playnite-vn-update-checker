@@ -1,6 +1,6 @@
 # VN Update Checker - Playnite Plugin
 
-[批評空間（ErogameScape）](https://erogamescape.dyndns.org/)と[VNDB](https://vndb.org/)からビジュアルノベルのパッチ・アップデート情報を自動チェックし、Playnite上で通知するプラグインです。
+[批評空間（ErogameScape）](https://erogamescape.org/)と[VNDB](https://vndb.org/)からビジュアルノベルのパッチ・アップデート情報を自動チェックし、Playnite上で通知するプラグインです。
 
 ![スクリーンショット](screenshot.png)
 
@@ -36,7 +36,7 @@
 
 Playniteのゲーム編集画面で「リンク」に批評空間またはVNDBのURLを追加してください。
 
-- 批評空間: `https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=35825`
+- 批評空間: `https://erogamescape.org/~ap2/ero/toukei_kaiseki/game.php?game=35825`
 - VNDB: `https://vndb.org/v12345`（批評空間IDはVNDB APIから自動取得）
 
 ### パッチチェック
