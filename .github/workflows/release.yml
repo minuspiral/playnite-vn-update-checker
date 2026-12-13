@@ -1,0 +1,61 @@
+name: Release
+
+# v1.2.3 形式のタグを push すると、ビルドして .pext を作り、GitHub リリースに添付する。
+# リリースが既にある場合（手動で作成済みの場合）は .pext の添付だけを行う。
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches extension.yaml
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tagVersion = $env:TAG.TrimStart('v')
+          $line = Select-String -Path extension.yaml -Pattern '^Version:\s*(\S+)' | Select-Object -First 1
+          if (-not $line) { throw "extension.yaml に Version がありません" }
+          $manifestVersion = $line.Matches[0].Groups[1].Value
+          if ($manifestVersion -ne $tagVersion) {
+            throw "タグ (v$tagVersion) と extension.yaml の Version ($manifestVersion) が一致しません"
+          }
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Pack .pext
+        shell: pwsh
+        run: |
+          # .pext は拡張機能フォルダの中身をそのまま zip にしたもの（Toolbox.exe pack と同じ構成）
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path bin/Release/* -DestinationPath dist/VNUpdateChecker.zip -Force
+          Move-Item dist/VNUpdateChecker.zip dist/VNUpdateChecker.pext -Force
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw "リリースの作成に失敗しました" }
+          }
+          gh release upload $tag dist/VNUpdateChecker.pext --clobber
+          if ($LASTEXITCODE -ne 0) { throw ".pext の添付に失敗しました" }

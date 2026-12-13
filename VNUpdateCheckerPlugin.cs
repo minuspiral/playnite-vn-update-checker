@@ -52,6 +52,13 @@ namespace VNUpdateChecker
                 MenuSection = "@VN Update Checker",
                 Action = _ => ClearCache()
             };
+
+            yield return new MainMenuItem
+            {
+                Description = "プラグインが付けたタグ・ノートを削除",
+                MenuSection = "@VN Update Checker",
+                Action = _ => RemovePluginMetadata()
+            };
         }
 
         public override IEnumerable<GameMenuItem> GetGameMenuItems(GetGameMenuItemsArgs args)
@@ -145,7 +152,10 @@ namespace VNUpdateChecker
                         (current, total) =>
                         {
                             args.CurrentProgressValue = current;
-                            args.Text = $"チェック中... ({current}/{total}) {games[current - 1].Name}";
+                            var name = current > 0 && current <= games.Count
+                                ? games[current - 1]?.Name
+                                : null;
+                            args.Text = $"チェック中... ({current}/{total}) {name}";
                         },
                         args.CancelToken)).GetAwaiter().GetResult();
                 }
@@ -171,20 +181,38 @@ namespace VNUpdateChecker
 
         private void ApplyResultsToGames(List<CheckResult> results)
         {
-            foreach (var result in results)
+            using (PlayniteApi.Database.BufferedUpdate())
             {
-                try
+                foreach (var result in results)
                 {
-                    var game = PlayniteApi.Database.Games.Get(result.PlayniteGameId);
-                    if (game == null) continue;
+                    // チェックできなかった場合（通信エラー、批評空間ID未設定）は、
+                    // 前回までのタグ・ノートをそのまま残す
+                    if (result.Outcome == CheckOutcome.Error ||
+                        result.Outcome == CheckOutcome.NoErogameScapeId)
+                    {
+                        continue;
+                    }
 
-                    UpdateGameTags(game, result);
-                    UpdateGameNotes(game, result);
-                    PlayniteApi.Database.Games.Update(game);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"メタデータ更新エラー ({result.GameName}): {ex.Message}");
+                    try
+                    {
+                        var game = PlayniteApi.Database.Games.Get(result.PlayniteGameId);
+                        if (game == null) continue;
+
+                        UpdateGameTags(game, result);
+
+                        // キャッシュから復元した結果にはパッチコメントが含まれないため、
+                        // 前回実際にチェックしたときのノートを上書きしない
+                        if (!result.FromCache)
+                        {
+                            UpdateGameNotes(game, result);
+                        }
+
+                        PlayniteApi.Database.Games.Update(game);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"メタデータ更新エラー ({result.GameName}): {ex.Message}");
+                    }
                 }
             }
         }
@@ -198,7 +226,7 @@ namespace VNUpdateChecker
                     .Where(id =>
                     {
                         var tag = PlayniteApi.Database.Tags.Get(id);
-                        return tag != null && tag.Name.StartsWith(TagPrefix);
+                        return tag?.Name != null && tag.Name.StartsWith(TagPrefix);
                     }).ToList();
 
                 foreach (var tagId in eucTagIds)
@@ -255,7 +283,7 @@ namespace VNUpdateChecker
         {
             // EUCセクションを構築
             var sb = new StringBuilder();
-            sb.AppendLine("--- VN Update Checker ---");
+            sb.AppendLine(NotesSection.StartMarker);
             sb.AppendLine($"チェック日時: {DateTime.Now:yyyy/MM/dd HH:mm}");
 
             if (!string.IsNullOrEmpty(result.LocalVersion))
@@ -282,31 +310,102 @@ namespace VNUpdateChecker
                     sb.AppendLine($"  URL: {latest.Urls[0]}");
             }
 
-            sb.Append("--- /VN Update Checker ---");
-            var eucSection = sb.ToString();
+            sb.Append(NotesSection.EndMarker);
 
-            // 既存ノートからEUCセクションを置換
-            var notes = game.Notes ?? "";
-            var startMarker = "--- VN Update Checker ---";
-            var endMarker = "--- /VN Update Checker ---";
-            var startIdx = notes.IndexOf(startMarker);
-            var endIdx = notes.IndexOf(endMarker);
+            // 既存ノートのセクションを置換（なければ末尾に追加）
+            game.Notes = NotesSection.Upsert(game.Notes, sb.ToString());
+        }
 
-            if (startIdx >= 0 && endIdx >= 0 && endIdx > startIdx)
+        /// <summary>
+        /// プラグインが付けたタグ（「[パッチ] 」で始まるもの）とノート内のセクションを全ゲームから削除する。
+        /// アンインストール前の後片付け用。チェック履歴や批評空間IDの設定は残す。
+        /// </summary>
+        private void RemovePluginMetadata()
+        {
+            var pluginTags = PlayniteApi.Database.Tags
+                .Where(t => t.Name != null && t.Name.StartsWith(TagPrefix))
+                .ToList();
+            var pluginTagIds = new HashSet<Guid>(pluginTags.Select(t => t.Id));
+
+            var targets = PlayniteApi.Database.Games
+                .Where(g => (g.TagIds != null && g.TagIds.Any(id => pluginTagIds.Contains(id))) ||
+                            NotesSection.Contains(g.Notes))
+                .ToList();
+
+            if (targets.Count == 0 && pluginTags.Count == 0)
             {
-                notes = notes.Substring(0, startIdx) + eucSection +
-                        notes.Substring(endIdx + endMarker.Length);
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(notes) && !notes.EndsWith("\n"))
-                    notes += "\n\n";
-                else if (!string.IsNullOrEmpty(notes))
-                    notes += "\n";
-                notes += eucSection;
+                PlayniteApi.Dialogs.ShowMessage(
+                    "削除対象のタグ・ノートはありません。", "VN Update Checker");
+                return;
             }
 
-            game.Notes = notes.Trim();
+            var confirm = PlayniteApi.Dialogs.ShowMessage(
+                $"{targets.Count}件のゲームから、このプラグインが付けたタグ（「{TagPrefix.Trim()}」で始まるもの）と" +
+                "ノート内の「VN Update Checker」セクションを削除します。\n" +
+                "ノートの他の部分、チェック履歴、批評空間IDの設定は残ります。\n\n" +
+                "この操作は元に戻せません。続行しますか？",
+                "タグ・ノートの削除",
+                MessageBoxButton.YesNo);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            int updated = 0;
+            int failed = 0;
+
+            using (PlayniteApi.Database.BufferedUpdate())
+            {
+                foreach (var game in targets)
+                {
+                    try
+                    {
+                        bool changed = false;
+
+                        if (game.TagIds != null && game.TagIds.RemoveAll(id => pluginTagIds.Contains(id)) > 0)
+                        {
+                            changed = true;
+                        }
+
+                        if (NotesSection.Contains(game.Notes))
+                        {
+                            game.Notes = NotesSection.Remove(game.Notes);
+                            changed = true;
+                        }
+
+                        if (changed)
+                        {
+                            PlayniteApi.Database.Games.Update(game);
+                            updated++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        Logger.Warn($"タグ・ノート削除エラー ({game.Name}): {ex.Message}");
+                    }
+                }
+
+                // 失敗したゲームにタグが残っている場合に備え、タグ定義の削除は全件成功時のみ行う
+                if (failed == 0)
+                {
+                    foreach (var tag in pluginTags)
+                    {
+                        try
+                        {
+                            PlayniteApi.Database.Tags.Remove(tag.Id);
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn($"タグ定義の削除エラー ({tag.Name}): {ex.Message}");
+                        }
+                    }
+                }
+            }
+
+            Logger.Info($"タグ・ノート削除: {updated}件更新, {failed}件失敗");
+            PlayniteApi.Dialogs.ShowMessage(
+                failed == 0
+                    ? $"{updated}件のゲームからタグ・ノートを削除しました。"
+                    : $"{updated}件のゲームからタグ・ノートを削除しました。{failed}件は失敗しました（詳細はログを確認してください）。",
+                "VN Update Checker");
         }
 
         #endregion
@@ -372,13 +471,21 @@ namespace VNUpdateChecker
             var currentId = _checkService.GetErogameScapeId(game);
             var input = PlayniteApi.Dialogs.SelectString(
                 $"「{game.Name}」の批評空間ゲームIDを入力してください。\n\n" +
-                "例: game.php?game=35825 のURLの場合は「35825」と入力",
+                "例: game.php?game=35825 のURLの場合は「35825」と入力（URLの貼り付けも可）",
                 "批評空間ID設定",
                 currentId?.ToString() ?? "");
 
             if (input.Result && !string.IsNullOrWhiteSpace(input.SelectedString))
             {
-                if (int.TryParse(input.SelectedString.Trim(), out int id))
+                // 数値のIDのほか、ゲームページのURLを貼り付けても受け付ける
+                var text = input.SelectedString.Trim();
+                int id;
+                if (!int.TryParse(text, out id))
+                {
+                    id = ErogameScapeScraper.ExtractGameIdFromUrl(text) ?? 0;
+                }
+
+                if (id > 0)
                 {
                     Settings.ManualGameMappings[game.Id.ToString()] = id;
                     Settings.Save();
@@ -389,7 +496,7 @@ namespace VNUpdateChecker
                 else
                 {
                     PlayniteApi.Dialogs.ShowMessage(
-                        "無効なIDです。数値を入力してください。",
+                        "無効なIDです。1以上の数値、またはゲームページのURLを入力してください。",
                         "VN Update Checker");
                 }
             }
@@ -399,33 +506,49 @@ namespace VNUpdateChecker
         {
             if (games == null) return;
 
+            int acknowledged = 0;
+            int skipped = 0;
+
             foreach (var game in games)
             {
                 var key = game.Id.ToString();
                 Settings.GameStatuses.TryGetValue(key, out var status);
-                if (status != null)
+
+                // 一度もチェックしていない、またはパッチ情報がないゲームは対象外
+                if (status == null || !status.HasPatches)
                 {
-                    if (!string.IsNullOrEmpty(status.LatestKnownVersion))
-                    {
-                        status.AcknowledgedVersion = status.LatestKnownVersion;
-                    }
-                    status.AcknowledgedCommentCount = status.KnownCommentCount;
-                    status.LastOutcome = CheckOutcome.UpToDate;
+                    skipped++;
+                    continue;
                 }
 
-                // タグ・ノートも更新（HasPatchIndicatorをstatusから復元）
-                var ackResult = new CheckResult
+                if (!string.IsNullOrEmpty(status.LatestKnownVersion))
+                {
+                    status.AcknowledgedVersion = status.LatestKnownVersion;
+                }
+                status.AcknowledgedCommentCount = status.KnownCommentCount;
+                status.LastOutcome = CheckOutcome.UpToDate;
+
+                // タグを更新（HasPatchIndicatorをstatusから復元）。
+                // ノートはチェック時の内容（バージョン、最新パッチ）を残すため書き換えない
+                UpdateGameTags(game, new CheckResult
                 {
                     Outcome = CheckOutcome.UpToDate,
-                    HasPatchIndicator = status?.HasPatchIndicator ?? false
-                };
-                UpdateGameTags(game, ackResult);
-                UpdateGameNotes(game, ackResult);
+                    HasPatchIndicator = status.HasPatchIndicator
+                });
                 PlayniteApi.Database.Games.Update(game);
+                acknowledged++;
             }
 
             Settings.Save();
-            PlayniteApi.Dialogs.ShowMessage("選択したゲームのパッチを適用済みにしました。", "VN Update Checker");
+
+            var message = acknowledged > 0
+                ? $"{acknowledged}件のゲームのパッチを適用済みにしました。"
+                : "適用済みにできるゲームがありませんでした。";
+            if (skipped > 0)
+            {
+                message += $"\n（{skipped}件は未チェックまたはパッチ情報がないため対象外）";
+            }
+            PlayniteApi.Dialogs.ShowMessage(message, "VN Update Checker");
         }
 
         private void AcknowledgeGame(Guid gameId, string version)
@@ -440,17 +563,16 @@ namespace VNUpdateChecker
                 Settings.Save();
             }
 
-            // タグ・ノートも更新（HasPatchIndicatorをstatusから復元）
+            // タグを更新（HasPatchIndicatorをstatusから復元）。
+            // ノートはチェック時の内容（バージョン、最新パッチ）を残すため書き換えない
             var game = PlayniteApi.Database.Games.Get(gameId);
             if (game != null)
             {
-                var ackResult = new CheckResult
+                UpdateGameTags(game, new CheckResult
                 {
                     Outcome = CheckOutcome.UpToDate,
                     HasPatchIndicator = status?.HasPatchIndicator ?? false
-                };
-                UpdateGameTags(game, ackResult);
-                UpdateGameNotes(game, ackResult);
+                });
                 PlayniteApi.Database.Games.Update(game);
             }
         }

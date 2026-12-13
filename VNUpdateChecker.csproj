@@ -6,7 +6,7 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AssemblyName>VNUpdateChecker</AssemblyName>
     <RootNamespace>VNUpdateChecker</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Authors>minuspiral</Authors>
     <Description>Playnite plugin to check for visual novel patches and updates via ErogameScape and VNDB</Description>
     <RepositoryUrl>https://github.com/minuspiral/playnite-vn-update-checker</RepositoryUrl>

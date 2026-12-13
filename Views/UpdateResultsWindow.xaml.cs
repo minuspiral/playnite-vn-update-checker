@@ -2,7 +2,6 @@ using VNUpdateChecker.Models;
 using VNUpdateChecker.Services;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -100,7 +99,7 @@ namespace VNUpdateChecker.Views
             _result.PatchRegisteredUserCount > 0 ? $"{_result.PatchRegisteredUserCount}人" : "-";
 
         public bool HasUrl => !string.IsNullOrEmpty(_result.ErogameScapeUrl);
-        public bool HasOfficialSiteUrl => !string.IsNullOrEmpty(_result.OfficialSiteUrl);
+        public bool HasOfficialSiteUrl => UrlLauncher.TryGetHttpUri(_result.OfficialSiteUrl, out _);
 
         /// <summary>状態に応じたテーマリソースキー</summary>
         public string OutcomeCategory
@@ -177,17 +176,7 @@ namespace VNUpdateChecker.Views
         {
             if (sender is Button btn && btn.DataContext is CheckResultViewModel vm && vm.HasUrl)
             {
-                try
-                {
-                    var uri = new Uri(vm.ErogameScapeUrl);
-                    if (!Services.ErogameScapeScraper.IsErogameScapeHost(uri.Host))
-                        return;
-                    Process.Start(new ProcessStartInfo(vm.ErogameScapeUrl) { UseShellExecute = true });
-                }
-                catch (Exception)
-                {
-                    // URL起動失敗は無視
-                }
+                UrlLauncher.OpenErogameScapeUrl(vm.ErogameScapeUrl);
             }
         }
 
@@ -195,14 +184,7 @@ namespace VNUpdateChecker.Views
         {
             if (sender is Button btn && btn.DataContext is CheckResultViewModel vm && vm.HasOfficialSiteUrl)
             {
-                try
-                {
-                    Process.Start(new ProcessStartInfo(vm.OfficialSiteUrl) { UseShellExecute = true });
-                }
-                catch (Exception)
-                {
-                    // URL起動失敗は無視
-                }
+                UrlLauncher.OpenHttpUrl(vm.OfficialSiteUrl);
             }
         }
 

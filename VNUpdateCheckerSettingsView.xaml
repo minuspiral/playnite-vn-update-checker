@@ -7,8 +7,9 @@
 
         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Text="キャッシュ有効期間（時間）:" VerticalAlignment="Center" Width="200"/>
-            <TextBox Text="{Binding CacheExpirationHours}"
-                     Width="80" VerticalAlignment="Center"/>
+            <TextBox Text="{Binding CacheExpirationHoursText, UpdateSourceTrigger=PropertyChanged}"
+                     MaxLength="4" Width="80" VerticalAlignment="Center"/>
+            <TextBlock Text="1〜8760" Foreground="Gray" VerticalAlignment="Center" Margin="10,0,0,0"/>
         </StackPanel>
 
         <Separator Margin="0,10"/>

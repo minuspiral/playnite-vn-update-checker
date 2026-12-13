@@ -12,8 +12,14 @@ using System.Threading.Tasks;
 
 namespace VNUpdateChecker.Services
 {
+    /// <summary>
+    /// 批評空間・VNDB・ローカルファイルの情報を組み合わせて、ゲームごとの更新有無を判定する。
+    /// </summary>
     public class UpdateCheckService
     {
+        /// <summary>一括チェックで、通信エラーがこの回数連続したら残りを中断する</summary>
+        public const int MaxConsecutiveErrors = 3;
+
         private static readonly Regex ExeVersionRegex = new Regex(
             @"(\d+\.\d+(?:\.\d+)*)", RegexOptions.Compiled);
 
@@ -32,6 +38,13 @@ namespace VNUpdateChecker.Services
             _vndbClient = new VndbApiClient(logger);
         }
 
+        /// <summary>
+        /// ゲーム1件をチェックする。エラーは例外にせず <see cref="CheckOutcome.Error"/> の結果として返す
+        /// （キャンセル時のみ <see cref="OperationCanceledException"/> を投げる）。
+        /// </summary>
+        /// <param name="game">対象のゲーム</param>
+        /// <param name="skipCache">true の場合、キャッシュ有効期間内でも批評空間に問い合わせる</param>
+        /// <param name="ct">キャンセルトークン</param>
         public async Task<CheckResult> CheckGameAsync(Game game, bool skipCache = false, CancellationToken ct = default)
         {
             var result = new CheckResult
@@ -184,6 +197,7 @@ namespace VNUpdateChecker.Services
                 return null;
 
             _logger.Info($"{game.Name}: キャッシュ有効期間内のためスキップ");
+            result.FromCache = true;
             result.Outcome = DetermineOutcomeFromStatus(status);
             result.LatestVersion = status.LatestKnownVersion;
             result.HasPatchIndicator = status.HasPatchIndicator;
@@ -267,6 +281,14 @@ namespace VNUpdateChecker.Services
             return new List<PatchInfo>();
         }
 
+        /// <summary>
+        /// 複数のゲームを順番にチェックする。対象が1件の場合はキャッシュを使わない。
+        /// 通信エラーが <see cref="MaxConsecutiveErrors"/> 回連続した場合は、サーバーに負荷をかけ続けないよう
+        /// 残りのゲームを問い合わせずにエラーとして返す。
+        /// </summary>
+        /// <param name="games">対象のゲーム</param>
+        /// <param name="progressCallback">進捗通知（現在の件数（1始まり）, 総数）</param>
+        /// <param name="ct">キャンセルトークン</param>
         public async Task<List<CheckResult>> CheckAllGamesAsync(
             IEnumerable<Game> games,
             Action<int, int> progressCallback,
@@ -278,18 +300,49 @@ namespace VNUpdateChecker.Services
             // 単体チェック時はキャッシュをスキップして常に最新データ取得
             bool skipCache = total == 1;
 
+            int consecutiveErrors = 0;
+
             for (int i = 0; i < total; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 progressCallback?.Invoke(i + 1, total);
 
+                if (consecutiveErrors >= MaxConsecutiveErrors)
+                {
+                    results.Add(new CheckResult
+                    {
+                        GameName = gameList[i].Name,
+                        PlayniteGameId = gameList[i].Id,
+                        Outcome = CheckOutcome.Error,
+                        ErrorMessage = "エラーが連続したため中断しました"
+                    });
+                    continue;
+                }
+
                 var result = await CheckGameAsync(gameList[i], skipCache, ct);
                 results.Add(result);
+
+                if (result.Outcome == CheckOutcome.Error)
+                {
+                    consecutiveErrors++;
+                    if (consecutiveErrors == MaxConsecutiveErrors)
+                    {
+                        _logger.Warn($"エラーが{MaxConsecutiveErrors}件連続したため、残り{total - i - 1}件のチェックを中断します");
+                    }
+                }
+                else
+                {
+                    consecutiveErrors = 0;
+                }
             }
 
             return results;
         }
 
+        /// <summary>
+        /// ゲームの批評空間IDを返す。リンク欄の批評空間URLを優先し、なければ手動設定
+        /// （VNDBから自動解決して保存したIDを含む）を使う。通信は行わない。
+        /// </summary>
         public int? GetErogameScapeId(Game game)
         {
             // 1. ゲームのリンクから自動検出
@@ -376,6 +429,10 @@ namespace VNUpdateChecker.Services
             }
         }
 
+        /// <summary>
+        /// ゲームの実行ファイルのバージョン情報（ProductVersion、なければ FileVersion）から
+        /// "1.2.0" 形式のバージョン番号を取り出す。取得できなければ null。
+        /// </summary>
         public string GetLocalExeVersion(Game game)
         {
             try
@@ -567,7 +624,11 @@ namespace VNUpdateChecker.Services
             try
             {
                 var host = new Uri(url).Host.ToLowerInvariant();
-                return NonOfficialDomains.Any(d => host.Contains(d));
+                // ドメイン名は完全一致またはサブドメインで判定する（"x.com" が "wix.com" に一致しないように）。
+                // "erogamescape" のようにドットを含まない項目だけ部分一致で判定する。
+                return NonOfficialDomains.Any(d => d.Contains(".")
+                    ? host == d || host.EndsWith("." + d)
+                    : host.Contains(d));
             }
             catch
             {
@@ -582,6 +643,11 @@ namespace VNUpdateChecker.Services
             return CompareVersions(acknowledgedVersion, latestVersion) >= 0;
         }
 
+        /// <summary>
+        /// バージョン文字列を "." 区切りの数値として比較する。桁数が違う場合は不足分を 0 とみなす
+        /// （"1.2" と "1.2.0" は等しい）。数値でない部分は 0 として扱う。
+        /// </summary>
+        /// <returns>v1 が古ければ負、同じなら 0、新しければ正</returns>
         public static int CompareVersions(string v1, string v2)
         {
             var parts1 = NormalizeVersion(v1);
@@ -612,8 +678,15 @@ namespace VNUpdateChecker.Services
         private GameUpdateStatus GetOrCreateStatus(VNUpdateCheckerSettings settings, Guid gameId, int egsId)
         {
             var key = gameId.ToString();
-            if (!settings.GameStatuses.TryGetValue(key, out var status))
+            if (!settings.GameStatuses.TryGetValue(key, out var status) || status == null)
             {
+                status = new GameUpdateStatus { ErogameScapeId = egsId };
+                settings.GameStatuses[key] = status;
+            }
+            else if (status.ErogameScapeId != egsId)
+            {
+                // 批評空間IDが変更された（手動設定の修正など）。別のゲームの記録なので引き継がない
+                _logger.Info($"批評空間IDが {status.ErogameScapeId} から {egsId} に変わったため、チェック履歴をリセットします");
                 status = new GameUpdateStatus { ErogameScapeId = egsId };
                 settings.GameStatuses[key] = status;
             }

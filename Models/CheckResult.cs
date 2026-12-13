@@ -70,5 +70,8 @@ namespace VNUpdateChecker.Models
 
         /// <summary>エラーメッセージ（Outcome=Errorの場合）</summary>
         public string ErrorMessage { get; set; }
+
+        /// <summary>キャッシュから復元した結果か（批評空間には問い合わせていない。パッチコメント一覧は空）</summary>
+        public bool FromCache { get; set; }
     }
 }

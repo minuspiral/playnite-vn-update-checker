@@ -1,5 +1,18 @@
 AddonId: VNUpdateChecker_ca82b74c-7220-412a-bce1-94f176482728
 Packages:
+  - Version: 1.0.2
+    RequiredApiVersion: 6.11.0
+    ReleaseDate: 2026-12-13
+    PackageUrl: https://github.com/minuspiral/playnite-vn-update-checker/releases/download/v1.0.2/VNUpdateChecker.pext
+    Changelog:
+      - チェックがエラーになったゲームや、キャッシュ利用時・「適用済みにする」操作時に、既存のタグやノートの内容が消える問題を修正
+      - コメント中の日付やURL内の数値をバージョンと誤認して「更新あり」になる問題を修正（全角表記のバージョンにも対応）
+      - パッチ登録ユーザー数がコメント本文の影響で多く数えられる問題を修正
+      - VNDBのパッチリリース情報が取得できていなかった問題を修正
+      - 通信タイムアウトで一括チェック全体が中断される問題を修正し、一時的な通信エラーは自動で再試行するように変更
+      - 「プラグインが付けたタグ・ノートを削除」メニューを追加
+      - 設定画面のキャッシュ有効期間に入力チェックを追加
+      - 批評空間IDの手動設定でゲームページのURLを貼り付けられるように変更
   - Version: 1.0.1
     RequiredApiVersion: 6.11.0
     ReleaseDate: 2026-12-13

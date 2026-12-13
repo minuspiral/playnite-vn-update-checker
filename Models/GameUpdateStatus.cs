@@ -42,5 +42,14 @@ namespace VNUpdateChecker.Models
 
         /// <summary>前回のパッチ確認者数</summary>
         public int PatchRegisteredUserCount { get; set; }
+
+        /// <summary>
+        /// 複製を作る。全プロパティが値型または不変の string のため、浅いコピーで独立した複製になる。
+        /// 参照型のプロパティを追加した場合はここで個別に複製すること。
+        /// </summary>
+        public GameUpdateStatus Clone()
+        {
+            return (GameUpdateStatus)MemberwiseClone();
+        }
     }
 }

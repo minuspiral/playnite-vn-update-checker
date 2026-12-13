@@ -1,7 +1,6 @@
 using VNUpdateChecker.Models;
 using VNUpdateChecker.Services;
 using System;
-using System.Diagnostics;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -84,29 +83,12 @@ namespace VNUpdateChecker.Views
 
         private void OpenErogameScape_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                var uri = new Uri(_vm.ErogameScapeUrl);
-                if (!Services.ErogameScapeScraper.IsErogameScapeHost(uri.Host))
-                    return;
-                Process.Start(new ProcessStartInfo(_vm.ErogameScapeUrl) { UseShellExecute = true });
-            }
-            catch (Exception)
-            {
-                // URL起動失敗は無視
-            }
+            UrlLauncher.OpenErogameScapeUrl(_vm.ErogameScapeUrl);
         }
 
         private void OpenOfficialSite_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(_vm.OfficialSiteUrl) { UseShellExecute = true });
-            }
-            catch (Exception)
-            {
-                // URL起動失敗は無視
-            }
+            UrlLauncher.OpenHttpUrl(_vm.OfficialSiteUrl);
         }
 
         private void Acknowledge_Click(object sender, RoutedEventArgs e)
